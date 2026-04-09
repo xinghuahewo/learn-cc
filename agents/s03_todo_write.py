@@ -54,24 +54,42 @@ class TodoManager:
         self.items = []
 
     def update(self, items: list) -> str:
+        # 1. 容量限制：防止 LLM 发疯，写一本小说进来
         if len(items) > 20:
             raise ValueError("Max 20 todos allowed")
+            
         validated = []
         in_progress_count = 0
+        
         for i, item in enumerate(items):
+            # 2. 数据清洗与容错
             text = str(item.get("text", "")).strip()
-            status = str(item.get("status", "pending")).lower()
-            item_id = str(item.get("id", str(i + 1)))
+            status = str(item.get("status", "pending")).lower() # 强制转小写
+            item_id = str(item.get("id", str(i + 1))) # 如果你没给ID，用序号顶替
+            
+            # 3. 字段校验：不许交白卷，不许乱写状态
             if not text:
                 raise ValueError(f"Item {item_id}: text required")
             if status not in ("pending", "in_progress", "completed"):
+                # 这里捕获 LLM 常见的幻觉，比如写了 "doing" 或 "done"
                 raise ValueError(f"Item {item_id}: invalid status '{status}'")
+                
+            # 4. 关键约束：单线程锁
             if status == "in_progress":
                 in_progress_count += 1
+                
+            # 通过质检，放入干净篮子
             validated.append({"id": item_id, "text": text, "status": status})
+            
+        # 5. 最终裁决：多线程？不存在的。
         if in_progress_count > 1:
+            # 这一行是核心哲学：Agent 必须做完一件再做下一件。
             raise ValueError("Only one task can be in_progress at a time")
+            
+        # 6. 覆盖旧状态（全量更新）
         self.items = validated
+        
+        # 7. 返回视觉反馈给 LLM
         return self.render()
 
     def render(self) -> str:
@@ -137,7 +155,7 @@ def run_edit(path: str, old_text: str, new_text: str) -> str:
     except Exception as e:
         return f"Error: {e}"
 
-
+# 入参始终是**block.input
 TOOL_HANDLERS = {
     "bash":       lambda **kw: run_bash(kw["command"]),
     "read_file":  lambda **kw: run_read(kw["path"], kw.get("limit")),
@@ -174,6 +192,12 @@ def agent_loop(messages: list):
             return
         results = []
         used_todo = False
+        # 如果模型决定使用todo工具，则handler = todo, handler(**block.input) = TODO.update(block.input)
+        # 而 block.input: {'items': [{'id': '1', 'status': 'completed', 'text': 'Review and fix style issues in utils.py'}, 
+        # {'id': '2', 'status': 'completed', 'text': 'Review and fix style issues in agents/__init__.py'}, 
+        # {'id': '3', 'status': 'completed', 'text': 'Review and fix style issues in agents/*.py files'}, 
+        # {'id': '4', 'status': 'completed', 'text': 'Review and fix style issues in tests/*.py files'}, 
+        # {'id': '5', 'status': 'completed', 'text': 'Review and fix style issues in skills/ and references files'}]}
         for block in response.content:
             if block.type == "tool_use":
                 handler = TOOL_HANDLERS.get(block.name)
@@ -185,6 +209,7 @@ def agent_loop(messages: list):
                 print(str(output)[:200])
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": str(output)})
                 if block.name == "todo":
+                    print(f"block.input: {block.input}")
                     used_todo = True
         rounds_since_todo = 0 if used_todo else rounds_since_todo + 1
         if rounds_since_todo >= 3:

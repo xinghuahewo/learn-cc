@@ -142,7 +142,6 @@ PARENT_TOOLS = CHILD_TOOLS + [
      "input_schema": {"type": "object", "properties": {"prompt": {"type": "string"}, "description": {"type": "string", "description": "Short description of the task"}}, "required": ["prompt"]}},
 ]
 
-
 def agent_loop(messages: list):
     while True:
         response = client.messages.create(
@@ -155,6 +154,7 @@ def agent_loop(messages: list):
         results = []
         for block in response.content:
             if block.type == "tool_use":
+                # 如果是task，则读取主agent对每个task的描述和prompt，然后调用run_subagent
                 if block.name == "task":
                     desc = block.input.get("description", "subtask")
                     prompt = block.input.get("prompt", "")

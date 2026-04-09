@@ -86,20 +86,29 @@ def agent_loop(messages: list):
         )
         # Append assistant turn
         messages.append({"role": "assistant", "content": response.content})
+        print(f"response: {response}")
         # If the model didn't call a tool, we're done
         if response.stop_reason != "tool_use":
             return
         # Execute each tool call, collect results
         results = []
         for block in response.content:
+            '''
+            content=[ThinkingBlock(signature='60556c556e9a84692c330fa941097f60eb380655c054033bbfaa40a659ae3710', thinking='用户想要查看当前目录下的文件列表。我可以使用 bash 的 ls 命令来完成这个任务。', type='thinking'), 
+            ToolUseBlock(id='call_function_w61rbn457ve7_1', caller=None, input={'command': 'ls -la'}, name='bash', type='tool_use')]
+            '''
+            print(f"block: {block}")
             if block.type == "tool_use":
                 print(f"\033[33m$ {block.input['command']}\033[0m")
-                output = run_bash(block.input["command"])
+                
+
+                output = run_bash(block.input["command"]) # 核心功能：执行命令，并返回结果
+
+
                 print(output[:200])
                 results.append({"type": "tool_result", "tool_use_id": block.id,
                                 "content": output})
         messages.append({"role": "user", "content": results})
-
 
 if __name__ == "__main__":
     history = []

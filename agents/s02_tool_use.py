@@ -124,7 +124,13 @@ def agent_loop(messages: list):
         for block in response.content:
             if block.type == "tool_use":
                 handler = TOOL_HANDLERS.get(block.name)
+
+                print(f"block: {block}\n")
+                print(f"handler: {handler}\n")
+                print(f"block.input: {block.input}\n")
+
                 output = handler(**block.input) if handler else f"Unknown tool: {block.name}"
+                
                 print(f"> {block.name}:")
                 print(output[:200])
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": output})

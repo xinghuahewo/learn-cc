@@ -24,7 +24,20 @@ before each LLM call to deliver results.
 
 Key insight: "Fire and forget -- the agent doesn't block while the command runs."
 """
+'''
+    不足：这个系统没有“因果保证（causal consistency）
 
+    后台任务是异步的，但结果只在下一轮才注入，LLM 在中间阶段不知道任务是否完成
+
+    会导致:
+    依赖任务提前执行
+    重复启动任务
+    推理基于错误前提继续
+
+    解决方向: 把“任务状态”显式提供给 LLM，而不是只在完成时通知
+    比如：添加s07的任务系统；或者在prompt中要求LLM强制检查任务状态
+
+'''
 import os
 import subprocess
 import threading

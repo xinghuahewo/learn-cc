@@ -44,13 +44,19 @@ SYSTEM = f"You are a coding agent at {WORKDIR}. Use task tools to plan and track
 
 
 # -- TaskManager: CRUD with dependency graph, persisted as JSON files --
+# CRUD是Create（创建）、Read（读取）、Update（更新）、Delete（删除）
+'''
+    "大目标要拆成小任务, 排好序, 记在磁盘上" -- 文件持久化的任务图, 为多 agent 协作打基础。
+'''
 class TaskManager:
     def __init__(self, tasks_dir: Path):
         self.dir = tasks_dir
         self.dir.mkdir(exist_ok=True)
+        # 新建任务时id = max_id + 1，此设定可以保证重启后任务不丢失
         self._next_id = self._max_id() + 1
 
     def _max_id(self) -> int:
+        # 从当前目录下所有 task_*.json 文件中，提取出数字编号，组成一个整数列表。
         ids = [int(f.stem.split("_")[1]) for f in self.dir.glob("task_*.json")]
         return max(ids) if ids else 0
 
@@ -76,6 +82,9 @@ class TaskManager:
     def get(self, task_id: int) -> str:
         return json.dumps(self._load(task_id), indent=2, ensure_ascii=False)
 
+    '''
+        核心函数：更新并传递任务状态
+    '''
     def update(self, task_id: int, status: str = None,
                add_blocked_by: list = None, remove_blocked_by: list = None) -> str:
         task = self._load(task_id)
@@ -87,6 +96,8 @@ class TaskManager:
                 self._clear_dependency(task_id)
         if add_blocked_by:
             task["blockedBy"] = list(set(task["blockedBy"] + add_blocked_by))
+
+        # 不多余，保证设计的完整性，可添可删
         if remove_blocked_by:
             task["blockedBy"] = [x for x in task["blockedBy"] if x not in remove_blocked_by]
         self._save(task)

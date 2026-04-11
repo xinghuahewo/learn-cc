@@ -55,7 +55,23 @@ MODEL = os.environ["MODEL_ID"]
 SKILLS_DIR = WORKDIR / "skills"
 
 
-# -- SkillLoader: scan skills/<name>/SKILL.md with YAML frontmatter --
+# -- SkillLoader: scan skills/<name>/SKILL.md with YAML frontmatter --、
+'''
+YAML frontmatter: 
+    Frontmatter 是内容文件的"头部元数据"，内容型知识库项目的标配，是整个内容系统的数据基础。
+    它设计得好不好，直接决定了你的内容系统是"越用越稳"还是"越用越乱"。
+    https://cloud.tencent.com.cn/developer/article/2649849
+
+name: agent-builder
+description: |
+  Design and build AI agents for any domain. Use when users:
+  (1) ask to "create an agent", "build an assistant", or "design an AI system"
+  (2) want to understand agent architecture, agentic patterns, or autonomous AI
+  (3) need help with capabilities, subagents, planning, or skill mechanisms
+  (4) ask about Claude Code, Cursor, or similar agent internals
+  (5) want to build agents for business, research, creative, or operational tasks
+  Keywords: agent, assistant, autonomous, workflow, tool use, multi-step, orchestration
+'''
 class SkillLoader:
     def __init__(self, skills_dir: Path):
         self.skills_dir = skills_dir

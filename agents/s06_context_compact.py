@@ -64,10 +64,11 @@ def estimate_tokens(messages: list) -> int:
     """Rough token count: ~4 chars per token."""
     return len(str(messages)) // 4
 
-
+# 用户设置：决定压缩什么。这里决定压缩工具调用的返回结果
 # -- Layer 1: micro_compact - replace old tool results with placeholders --
 def micro_compact(messages: list) -> list:
     # Collect (msg_index, part_index, tool_result_dict) for all tool_result entries
+    # 只保留 KEEP_RECENT 个关于工具使用的历史内容
     tool_results = []
     for msg_idx, msg in enumerate(messages):
         if msg["role"] == "user" and isinstance(msg.get("content"), list):
@@ -77,7 +78,28 @@ def micro_compact(messages: list) -> list:
     if len(tool_results) <= KEEP_RECENT:
         return messages
     # Find tool_name for each result by matching tool_use_id in prior assistant messages
+    '''
+    # Assistant 消息
+    {
+        "role": "assistant",
+        "content": [
+            {"type": "tool_use", "id": "toolu_001", "name": "read_file", "input": {...}}
+        ]
+    }
+    # 建立映射: tool_name_map["toolu_001"] = "read_file"
+
+    # 后续的 User 消息（tool_result）
+    {
+        "role": "user",
+        "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_001", "content": "..."}
+            # 只有 ID，没有 name
+        ]
+    }
+    '''
     tool_name_map = {}
+    # 遍历assitant记录，建立 tool_id->tool_name的映射，
+    # 以便在压缩 用户提示词 时根据id查找name，避免误删白名单工具记录
     for msg in messages:
         if msg["role"] == "assistant":
             content = msg.get("content", [])
@@ -85,8 +107,12 @@ def micro_compact(messages: list) -> list:
                 for block in content:
                     if hasattr(block, "type") and block.type == "tool_use":
                         tool_name_map[block.id] = block.name
+
     # Clear old results (keep last KEEP_RECENT). Preserve read_file outputs because
     # they are reference material; compacting them forces the agent to re-read files.
+    # 删除历史工具调用的 结果（part.content），但可以保留一下记录
+    # tool_results.append((msg_idx, part_idx, part)) part->result
+
     to_clear = tool_results[:-KEEP_RECENT]
     for _, _, result in to_clear:
         if not isinstance(result.get("content"), str) or len(result["content"]) <= 100:
@@ -95,6 +121,7 @@ def micro_compact(messages: list) -> list:
         tool_name = tool_name_map.get(tool_id, "unknown")
         if tool_name in PRESERVE_RESULT_TOOLS:
             continue
+        # 将其 content 替换为简短占位符："[Previous: used {tool_name}]"
         result["content"] = f"[Previous: used {tool_name}]"
     return messages
 
@@ -110,6 +137,10 @@ def auto_compact(messages: list) -> list:
     print(f"[transcript saved: {transcript_path}]")
     # Ask LLM to summarize
     conversation_text = json.dumps(messages, default=str)[-80000:]
+
+    '''
+    激进压缩方法，压缩对象：整个 messages 列表（user + assitant）
+    '''
     response = client.messages.create(
         model=MODEL,
         messages=[{"role": "user", "content":
@@ -118,6 +149,7 @@ def auto_compact(messages: list) -> list:
             "Be concise but preserve critical details.\n\n" + conversation_text}],
         max_tokens=2000,
     )
+
     summary = next((block.text for block in response.content if hasattr(block, "text")), "")
     if not summary:
         summary = "No summary generated."
@@ -206,11 +238,13 @@ def agent_loop(messages: list):
         if estimate_tokens(messages) > THRESHOLD:
             print("[auto_compact triggered]")
             messages[:] = auto_compact(messages)
+
         response = client.messages.create(
             model=MODEL, system=SYSTEM, messages=messages,
             tools=TOOLS, max_tokens=8000,
         )
         messages.append({"role": "assistant", "content": response.content})
+
         if response.stop_reason != "tool_use":
             return
         results = []
@@ -230,6 +264,7 @@ def agent_loop(messages: list):
                 print(str(output)[:200])
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": str(output)})
         messages.append({"role": "user", "content": results})
+        
         # Layer 3: manual compact triggered by the compact tool
         if manual_compact:
             print("[manual compact]")

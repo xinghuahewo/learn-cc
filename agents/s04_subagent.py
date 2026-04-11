@@ -24,6 +24,7 @@ Key insight: "Process isolation gives context isolation for free."
 """
 
 import os
+from re import sub
 import subprocess
 from pathlib import Path
 
@@ -117,12 +118,17 @@ CHILD_TOOLS = [
 # -- Subagent: fresh context, filtered tools, summary-only return --
 def run_subagent(prompt: str) -> str:
     sub_messages = [{"role": "user", "content": prompt}]  # fresh context
+    # 防止一直循环
+    count = 0
     for _ in range(30):  # safety limit
+        print('count:' + str(count))
+        count += 1
         response = client.messages.create(
             model=MODEL, system=SUBAGENT_SYSTEM, messages=sub_messages,
             tools=CHILD_TOOLS, max_tokens=8000,
         )
         sub_messages.append({"role": "assistant", "content": response.content})
+        
         if response.stop_reason != "tool_use":
             break
         results = []
@@ -132,7 +138,54 @@ def run_subagent(prompt: str) -> str:
                 output = handler(**block.input) if handler else f"Unknown tool: {block.name}"
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": str(output)[:50000]})
         sub_messages.append({"role": "user", "content": results})
+        # print('sub_message:' + str(sub_messages))
+        '''
+        sub_message:[
+            {   这是主agent传给subagent的初始prompt，包括 任务描述（模型思考所得），但是将其作为 user input 给 subagent。
+                'role': 'user', 
+                'content': 
+                    'Create a new skill module in the /Users/botongwu/Desktop/learn-cc/learn-claude-code/skills/ directory.
+                    The project structure shows existing skills like: agent-builder, code-review, mcp-builder, pdf
+                    Create a new skill called "calculator" that includes:
+                        1. A SKILL.md file with basic documentation about what the skill does (math operations like add, subtract, multiply, divide)
+                        2. A simple scripts/ folder with a basic reference script
+                    Follow the pattern of the existing skills - look at skills/agent-builder/SKILL.md for reference on the format.
+                    The task is complete when you have created:
+                        - skills/calculator/SKILL.md
+                        - skills/calculator/scripts/ folder with at least one script file
+                    Just create these files - do NOT run them.'
+            }, 
+            {   这是 subagent 第一次调用模型思考后的结果，第一次调用的结果：模型决定使用 Tool:bash 查看当前文件目录
+                'role': 'assistant', 
+                'content': [
+                    ThinkingBlock(signature='55271d1ce559100df1e2566a5c1eb5743aa98378620c37aca8e9002f61b5a27f', 
+                    thinking='The user wants me to create a new skill module called "calculator" in the /Users/botongwu/Desktop/learn-cc/learn-claude-code/skills/ directory. 
+                    I need to:
+                        1. First, look at the existing skills structure to understand the pattern
+                        2. Look at skills/agent-builder/SKILL.md for reference
+                        3. Create a new skill called "calculator" with:
+                            - A SKILL.md file with documentation about math operations
+                            - A scripts/ folder with at least one script file
+                    Let me start by examining the existing skill structure.', type='thinking'), 
+                    ToolUseBlock(id='call_function_i2ebtutkfb9f_1', caller=None, input={'command': 'ls -la /Users/botongwu/Desktop/learn-cc/learn-claude-code/skills/'}, name='bash', type='tool_use')]
+            }, 
+                
+            {   将 subagent 第一次思考作为新的 用户prompt，新一轮循环时输入给模型
+                'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 'call_function_i2ebtutkfb9f_1', 'content': 'total 0
+                drwxr-xr-x   6 botongwu  staff  192  4月  3 10:41 .
+                drwxr-xr-x  23 botongwu  staff  736  4月 11 13:25 ..
+                drwxr-xr-x   5 botongwu  staff  160  4月  3 10:41 agent-builder
+                drwxr-xr-x   3 botongwu  staff   96  4月  3 10:41 code-review
+                drwxr-xr-x   3 botongwu  staff   96  4月  3 10:41 mcp-builder
+                drwxr-xr-x   3 botongwu  staff   96  4月  3 10:41 pdf'}]
+            }
+        ]
+        '''
     # Only the final text returns to the parent -- child context is discarded
+
+    # 经过多轮工具调用后，subagent对任务完成情况自动进行总结并输出：
+    # I've created the new agent module `s13_new_module.py` 
+    # at `/Users/botongwu/Desktop/learn-cc/learn-claude-code/agents/s13_new_module.py`.
     return "".join(b.text for b in response.content if hasattr(b, "text")) or "(no summary)"
 
 
@@ -144,18 +197,36 @@ PARENT_TOOLS = CHILD_TOOLS + [
 
 def agent_loop(messages: list):
     while True:
+        # 将格式化后的用户输入传给模型，返回思考后的response。
         response = client.messages.create(
             model=MODEL, system=SYSTEM, messages=messages,
             tools=PARENT_TOOLS, max_tokens=8000,
         )
+        # 将模型思考后的response添加到messages中，作为assistant的回复。
         messages.append({"role": "assistant", "content": response.content})
+        # 如果模型没有调用工具，则返回。
         if response.stop_reason != "tool_use":
             return
         results = []
+        # 处理模型调用的工具。
         for block in response.content:
             if block.type == "tool_use":
-                # 如果是task，则读取主agent对每个task的描述和prompt，然后调用run_subagent
+                # 如果模型调用了task工具，则调用run_subagent。
                 if block.name == "task":
+                    # print('block.input:' + str(block.input))
+                    '''
+                    block.input:
+                    {'description': 'Create a new agent module', 
+                    'prompt': "Create a new agent module called `s05_skill_loading.py` in the `/Users/botongwu/Desktop/learn-cc/learn-claude-code/agents/` directory. 
+                    Actually, looking at the directory, s05_skill_loading.py already exists. Let me create a new one instead - let's create `s13_new_module.py` that demonstrates basic agent functionality with a simple skill loading pattern.
+                    \n\nThe new module should:
+                    \n1. Have a clear docstring explaining what it does
+                    \n2. Include basic agent loop pattern 
+                    \n3. Demonstrate loading a skill from the skills/ directory
+                    \n4. Have some example interactions
+                    \n\nWrite the complete Python file to `/Users/botongwu/Desktop/learn-cc/learn-claude-code/agents/s13_new_module.py`"}
+                    '''
+                    # 工具 task 的 input_schema 里只有 prompt 是 required，description 是可选的：
                     desc = block.input.get("description", "subtask")
                     prompt = block.input.get("prompt", "")
                     print(f"> task ({desc}): {prompt[:80]}")

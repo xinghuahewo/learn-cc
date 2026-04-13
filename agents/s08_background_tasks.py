@@ -25,6 +25,9 @@ before each LLM call to deliver results.
 Key insight: "Fire and forget -- the agent doesn't block while the command runs."
 """
 '''
+    核心：Fire-and-Forget -> Agent 发起任务 → 不等待 → 继续推理
+        + 通知注入 机制
+
     不足：这个系统没有“因果保证（causal consistency）
 
     后台任务是异步的，但结果只在下一轮才注入，LLM 在中间阶段不知道任务是否完成
@@ -64,7 +67,7 @@ class BackgroundManager:
     def __init__(self):
         self.tasks = {}  # task_id -> {status, result, command}
         self._notification_queue = []  # completed task results
-        self._lock = threading.Lock()
+        self._lock = threading.Lock() # 保护这两个数据结构
 
     def run(self, command: str) -> str:
         """Start a background thread, return task_id immediately."""
@@ -91,8 +94,10 @@ class BackgroundManager:
         except Exception as e:
             output = f"Error: {e}"
             status = "error"
+        
         self.tasks[task_id]["status"] = status
         self.tasks[task_id]["result"] = output or "(no output)"
+        
         with self._lock:
             self._notification_queue.append({
                 "task_id": task_id,
@@ -196,7 +201,6 @@ TOOLS = [
     {"name": "check_background", "description": "Check background task status. Omit task_id to list all.",
      "input_schema": {"type": "object", "properties": {"task_id": {"type": "string"}}}},
 ]
-
 
 def agent_loop(messages: list):
     while True:

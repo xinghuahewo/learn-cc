@@ -63,6 +63,9 @@ MODEL = os.environ["MODEL_ID"]
 TEAM_DIR = WORKDIR / ".team"
 INBOX_DIR = TEAM_DIR / "inbox"
 
+'''
+    告知模型需要通过 收件箱 沟通
+'''
 SYSTEM = f"You are a team lead at {WORKDIR}. Spawn teammates and communicate via inboxes."
 
 VALID_MSG_TYPES = {
@@ -143,6 +146,9 @@ class TeammateManager:
                 return m
         return None
 
+    '''
+        关键功能：唤起同伴
+    '''
     def spawn(self, name: str, role: str, prompt: str) -> str:
         member = self._find_member(name)
         if member:
@@ -155,6 +161,7 @@ class TeammateManager:
             self.config["members"].append(member)
         self._save_config()
         thread = threading.Thread(
+            # 每个 mate 走自己的loop
             target=self._teammate_loop,
             args=(name, role, prompt),
             daemon=True,
@@ -171,6 +178,10 @@ class TeammateManager:
         messages = [{"role": "user", "content": prompt}]
         tools = self._teammate_tools()
         for _ in range(50):
+            # 主循环 检查 lead 的收件箱。子循环检查对应 agent 的 inbox
+            # 主循环 混合了用户的直接指令和队友的异步报告。
+            # 使用 <inbox> 包裹可以将队友消息与用户直接指令显式区分，避免模型混淆信息来源。
+            # 子循环只接受 lead 的消息 简单情况下，不需要区分
             inbox = BUS.read_inbox(name)
             for msg in inbox:
                 messages.append({"role": "user", "content": json.dumps(msg)})
@@ -345,9 +356,11 @@ TOOLS = [
 def agent_loop(messages: list):
     while True:
         inbox = BUS.read_inbox("lead")
+        # 每次迭代前会检查 lead 的收件箱，若有消息则将其作为特殊 <inbox>...</inbox> 内容注入 message。
         if inbox:
             messages.append({
                 "role": "user",
+                # 提示词注入，告诉LLM收件箱内容。更精确但可能越狱
                 "content": f"<inbox>{json.dumps(inbox, indent=2)}</inbox>",
             })
         response = client.messages.create(
@@ -377,7 +390,9 @@ def agent_loop(messages: list):
                 })
         messages.append({"role": "user", "content": results})
 
-
+'''
+    在共同目录下维护 teammates 的信息及其 inbox，实现线程间的互相通信
+'''
 if __name__ == "__main__":
     history = []
     while True:

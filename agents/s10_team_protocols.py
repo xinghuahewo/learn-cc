@@ -173,6 +173,15 @@ class TeammateManager:
         thread.start()
         return f"Spawned '{name}' (role: {role})"
 
+    '''
+        对比s09，这里_teammate_loop新增了对shutdown_request和plan_approval_response消息的监听和处理，
+
+        队友收到来自lead的shutdown_request后会调用shutdown_response工具来批准或拒绝，
+        并通过BUS返回结果给lead，lead会更新shutdown_requests的状态。
+
+        同样，队友提交计划会调用plan_approval工具，
+        lead会通过handle_plan_review函数批准或拒绝，并更新plan_requests的状态。
+    '''
     def _teammate_loop(self, name: str, role: str, prompt: str):
         sys_prompt = (
             f"You are '{name}', role: {role}, at {WORKDIR}. "
@@ -211,10 +220,13 @@ class TeammateManager:
                         "tool_use_id": block.id,
                         "content": str(output),
                     })
+                    # 监控shutdown_response工具的使用，更新should_exit标志
                     if block.name == "shutdown_response" and block.input.get("approve"):
                         should_exit = True
             messages.append({"role": "user", "content": results})
         member = self._find_member(name)
+
+        # 如果不再进行工具调用则改变状态；和s11的idle工具不同
         if member:
             member["status"] = "shutdown" if should_exit else "idle"
             self._save_config()
@@ -358,7 +370,8 @@ def handle_shutdown_request(teammate: str) -> str:
     )
     return f"Shutdown request {req_id} sent to '{teammate}' (status: pending)"
 
-
+# 计划审批处理函数，更新plan_requests状态并通知队友审批结果。
+# 使用者是lead，调用时提供request_id、approve布尔值和可选反馈文本。
 def handle_plan_review(request_id: str, approve: bool, feedback: str = "") -> str:
     with _tracker_lock:
         req = plan_requests.get(request_id)
@@ -372,7 +385,7 @@ def handle_plan_review(request_id: str, approve: bool, feedback: str = "") -> st
     )
     return f"Plan {req['status']} for '{req['from']}'"
 
-
+# 查询shutdown_requests中对应request_id的状态，供lead使用shutdown_response工具时调用。
 def _check_shutdown_status(request_id: str) -> str:
     with _tracker_lock:
         return json.dumps(shutdown_requests.get(request_id, {"error": "not found"}))
@@ -425,6 +438,7 @@ TOOLS = [
 
 def agent_loop(messages: list):
     while True:
+        # 获取下属消息
         inbox = BUS.read_inbox("lead")
         if inbox:
             messages.append({

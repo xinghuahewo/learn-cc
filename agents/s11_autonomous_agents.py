@@ -34,7 +34,16 @@ identity re-injection after context compression. Builds on s10's protocols.
 
 Key insight: "The agent finds work itself."
 """
+'''
+    s10 的问题是：队友虽然更“规范”，但还是偏被动，主要靠 lead 明确调度。
+    s11 的目标变成：让 agent 在没有新指令时也能持续贡献，而不是闲着等消息。
 
+    所以它引入了三件关键能力：
+
+    空闲检测：知道什么时候当前工作做完了
+    任务发现：知道去哪里找新工作
+    任务认领：知道怎么避免多人重复做同一件事
+'''
 import json
 import os
 import subprocess
@@ -163,7 +172,6 @@ def make_identity_block(name: str, role: str, team_name: str) -> dict:
         "content": f"<identity>You are '{name}', role: {role}, team: {team_name}. Continue your work.</identity>",
     }
 
-
 # -- Autonomous TeammateManager --
 class TeammateManager:
     def __init__(self, team_dir: Path):
@@ -217,19 +225,20 @@ class TeammateManager:
         team_name = self.config["team_name"]
         sys_prompt = (
             f"You are '{name}', role: {role}, team: {team_name}, at {WORKDIR}. "
+            f"Submit plans via plan_approval before major work. "
+            f"Respond to shutdown_request with shutdown_response. "
             f"Use idle tool when you have no more work. You will auto-claim new tasks."
         )
         messages = [{"role": "user", "content": prompt}]
         tools = self._teammate_tools()
+        should_exit = False
 
+        # 加入了“工作态 / 空闲态”双阶段循环
         while True:
             # -- WORK PHASE: standard agent loop --
             for _ in range(50):
                 inbox = BUS.read_inbox(name)
                 for msg in inbox:
-                    if msg.get("type") == "shutdown_request":
-                        self._set_status(name, "shutdown")
-                        return
                     messages.append({"role": "user", "content": json.dumps(msg)})
                 try:
                     response = client.messages.create(
@@ -249,9 +258,12 @@ class TeammateManager:
                 idle_requested = False
                 for block in response.content:
                     if block.type == "tool_use":
+                        # 如果工具调用是idle，设置idle_requested标志，稍后进入idle phase；
+
                         if block.name == "idle":
                             idle_requested = True
                             output = "Entering idle phase. Will poll for new tasks."
+                        # 否则正常执行工具并记录结果。
                         else:
                             output = self._exec(name, block.name, block.input)
                         print(f"  [{name}] {block.name}: {str(output)[:120]}")
@@ -260,9 +272,15 @@ class TeammateManager:
                             "tool_use_id": block.id,
                             "content": str(output),
                         })
+                        if block.name == "shutdown_response" and block.input.get("approve"):
+                            should_exit = True
                 messages.append({"role": "user", "content": results})
-                if idle_requested:
+                if should_exit or idle_requested:
                     break
+
+            if should_exit:
+                self._set_status(name, "shutdown")
+                return
 
             # -- IDLE PHASE: poll for inbox messages and unclaimed tasks --
             self._set_status(name, "idle")
@@ -273,9 +291,6 @@ class TeammateManager:
                 inbox = BUS.read_inbox(name)
                 if inbox:
                     for msg in inbox:
-                        if msg.get("type") == "shutdown_request":
-                            self._set_status(name, "shutdown")
-                            return
                         messages.append({"role": "user", "content": json.dumps(msg)})
                     resume = True
                     break
@@ -376,9 +391,7 @@ class TeammateManager:
     def member_names(self) -> list:
         return [m["name"] for m in self.config["members"]]
 
-
 TEAM = TeammateManager(TEAM_DIR)
-
 
 # -- Base tool implementations (these base tools are unchanged from s02) --
 def _safe_path(p: str) -> Path:

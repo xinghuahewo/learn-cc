@@ -28,6 +28,9 @@ Tasks are the control plane and worktrees are the execution plane.
       }
 
 Key insight: "Isolate by directory, coordinate by task ID."
+s11 解决“谁来做任务”，s12 解决“做任务时彼此别撞车”。
+git worktree 在这里就是给每个任务分配一个独立目录和分支，让多 agent 并行开发更安全。
+worktree 让冲突“局部化”，但不会让冲突“消失”。需要人或 agent 负责在那个隔离目录里解决冲突。
 """
 
 import json
